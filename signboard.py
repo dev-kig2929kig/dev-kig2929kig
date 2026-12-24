@@ -1,11 +1,15 @@
-# 김부장 잔디 전광판 - 매일 명언/아재개그(영문)를 도트로 흘리는 SVG 생성
-import datetime, re
+# 김부장 잔디 전광판 - 실제 GitHub 잔디를 배경으로 가져와 그 위로 문구가 흐른다
+import datetime, json, os, re, urllib.request
 
 ROWS = 7
-COLS = 52
+COLS = 53
 CELL = 10
 GAP = 3
 STEP = CELL + GAP
+USERNAME = "dev-kig2929kig"
+
+LEVEL_COLORS = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"]
+TEXT_COLOR = "#0d4429"
 
 FONT = {
     'A': ["01110","10001","10001","11111","10001","10001","10001"],
@@ -58,7 +62,6 @@ FONT = {
     '%': ["11001","11010","00010","00100","00010","10011","10011"],
 }
 
-# (종류, 한글 원문, 전광판 영문)
 QUOTES = [
     ("명언", "퇴근은 내일의 나에게 맡긴다. 오늘의 나는 이미 반쯤 빠졌다.", "LEAVE WORK TO TOMORROW. I AM HALF GONE TODAY."),
     ("아재개그", "개발자가 수염을 기르는 이유는? 면도할 시간에 커밋하려고.", "WHY BEARD? SHAVING TIME IS COMMIT TIME."),
@@ -68,6 +71,46 @@ QUOTES = [
     ("아재개그", "혼이가 졸고 있는 이유는? 영혼이 반쯤 빠져서.", "HONNY IS SLEEPY. HALF SOUL, HALF DREAM."),
     ("명언", "오늘도 버텼다. 그것으로 충분하다.", "I SURVIVED TODAY. THAT IS ENOUGH."),
 ]
+
+def fetch_contributions():
+    token = os.environ.get("GITHUB_TOKEN", "")
+    query = """
+    query($login: String!) {
+      user(login: $login) {
+        contributionsCollection {
+          contributionCalendar {
+            weeks {
+              contributionDays { date contributionCount contributionLevel }
+            }
+          }
+        }
+      }
+    }"""
+    level_map = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2,
+                 "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/graphql",
+            data=json.dumps({"query": query, "variables": {"login": USERNAME}}).encode(),
+            headers={"Authorization": f"Bearer {token}",
+                     "Content-Type": "application/json",
+                     "User-Agent": "kimbujang-signboard"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read())
+        weeks = data["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
+        grid = []
+        for week in weeks:
+            col = [0]*ROWS
+            for day in week["contributionDays"]:
+                weekday = datetime.date.fromisoformat(day["date"]).weekday()
+                row = (weekday + 1) % 7
+                col[row] = level_map.get(day["contributionLevel"], 0)
+            grid.append(col)
+        return grid
+    except Exception as e:
+        print("잔디 가져오기 실패, 빈 격자로 대체:", e)
+        return [[0]*ROWS for _ in range(COLS)]
 
 def text_columns(text):
     cols = []
@@ -82,17 +125,19 @@ def text_columns(text):
         cols.append(0)
     return cols
 
-def make_svg(text, duration=20):
-    cols = [0]*COLS + text_columns(text) + [0]*COLS
-    total = len(cols)
-    width = COLS * STEP - GAP
+def make_svg(text, grid, duration=20):
+    cols_count = max(len(grid), 1)
+    width = cols_count * STEP - GAP
     height = ROWS * STEP - GAP
     bg = []
-    for cx in range(COLS):
+    for cx, col in enumerate(grid):
         for cy in range(ROWS):
-            bg.append(f'<rect x="{cx*STEP}" y="{cy*STEP}" width="{CELL}" height="{CELL}" rx="2" fill="#ebedf0"/>')
+            color = LEVEL_COLORS[col[cy]]
+            bg.append(f'<rect x="{cx*STEP}" y="{cy*STEP}" width="{CELL}" height="{CELL}" rx="2" fill="{color}"/>')
+    text_cols = [0]*cols_count + text_columns(text) + [0]*cols_count
+    total = len(text_cols)
     dots = []
-    for i, col in enumerate(cols):
+    for i, col in enumerate(text_cols):
         if col == 0:
             continue
         for cy in range(ROWS):
@@ -100,7 +145,7 @@ def make_svg(text, duration=20):
                 x_start = i * STEP
                 x_end = x_start - total * STEP
                 dots.append(
-                    f'<rect x="{x_start}" y="{cy*STEP}" width="{CELL}" height="{CELL}" rx="2" fill="#216e39">'
+                    f'<rect x="{x_start}" y="{cy*STEP}" width="{CELL}" height="{CELL}" rx="2" fill="{TEXT_COLOR}">'
                     f'<animate attributeName="x" from="{x_start}" to="{x_end}" dur="{duration}s" repeatCount="indefinite"/>'
                     f'</rect>'
                 )
@@ -112,8 +157,9 @@ def make_svg(text, duration=20):
 def main():
     day = datetime.date.today().toordinal() % len(QUOTES)
     kind, korean, english = QUOTES[day]
+    grid = fetch_contributions()
     with open("signboard.svg", "w", encoding="utf-8") as f:
-        f.write(make_svg(english))
+        f.write(make_svg(english, grid))
     block = (f"<!-- QUOTE:START -->\n"
              f"> **오늘의 김부장 {kind}**\n"
              f"> \"{korean}\"\n"
@@ -123,7 +169,7 @@ def main():
     content = re.sub(r"<!-- QUOTE:START -->.*?<!-- QUOTE:END -->", block, content, flags=re.S)
     with open("README.md", "w", encoding="utf-8") as f:
         f.write(content)
-    print(kind, korean, english)
+    print(kind, korean, english, "weeks:", len(grid))
 
 if __name__ == "__main__":
     main()
