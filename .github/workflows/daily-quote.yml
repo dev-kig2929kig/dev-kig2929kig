@@ -1,0 +1,41 @@
+name: daily-quote
+on:
+  schedule:
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 오늘의 명언·아재개그로 교체
+        run: |
+          python3 - <<'PY'
+          import datetime, re
+          quotes = [
+              ("명언", "퇴근은 내일의 나에게 맡긴다. 오늘의 나는 이미 반쯤 빠졌다."),
+              ("아재개그", "개발자가 수염을 기르는 이유는? 면도할 시간에 커밋하려고."),
+              ("명언", "버그를 고치면 새 버그가 태어난다. 그래도 고친다. 그게 개발자다."),
+              ("아재개그", "김부장이 가장 좋아하는 요일은? 퇴근하는 요일."),
+              ("명언", "커피 한 잔의 여유가 코드 한 줄의 실수를 막는다."),
+              ("아재개그", "혼이가 졸고 있는 이유는? 영혼이 반쯤 빠져서."),
+              ("명언", "오늘도 버텼다. 그것으로 충분하다."),
+          ]
+          day = datetime.date.today().toordinal() % len(quotes)
+          kind, text = quotes[day]
+          block = f"<!-- QUOTE:START -->\n> **오늘의 김부장 {kind}**\n> \"{text}\"\n<!-- QUOTE:END -->"
+          with open("README.md", encoding="utf-8") as f:
+              content = f.read()
+          content = re.sub(r"<!-- QUOTE:START -->.*?<!-- QUOTE:END -->", block, content, flags=re.S)
+          with open("README.md", "w", encoding="utf-8") as f:
+              f.write(content)
+          PY
+      - name: 커밋
+        run: |
+          git config user.name "dev-kig2929kig"
+          git config user.email "dev.kig2929kig@gmail.com"
+          git add README.md
+          git diff --cached --quiet || git commit -m "오늘의 명언 업데이트"
+          git push
